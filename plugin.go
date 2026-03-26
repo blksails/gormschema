@@ -69,7 +69,7 @@ func (p *SchemaPlugin) Initialize(db *gorm.DB) error {
 // applySchema injects the schema prefix into the statement's table expression.
 func (p *SchemaPlugin) applySchema(db *gorm.DB) {
 	schemaName := resolveSchema(db, &p.config)
-	if schemaName == "" || schemaName == "public" {
+	if schemaName == "" {
 		return
 	}
 
