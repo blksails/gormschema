@@ -13,6 +13,38 @@ type SchemaTabler interface {
 
 var schemaTablerType = reflect.TypeOf((*SchemaTabler)(nil)).Elem()
 
+// resolveSchemaFromTabler returns schema name if value matches SchemaTabler.
+// It normalizes pointer and non-pointer values so pointer-receiver methods can be matched.
+func resolveSchemaFromTabler(value interface{}) string {
+	if value == nil {
+		return ""
+	}
+
+	v := reflect.ValueOf(value)
+	if !v.IsValid() {
+		return ""
+	}
+
+	// Avoid calling methods on nil pointers.
+	if v.Kind() == reflect.Ptr && v.IsNil() {
+		return ""
+	}
+
+	if st, ok := v.Interface().(SchemaTabler); ok {
+		return st.SchemaName()
+	}
+
+	// If we received a non-pointer value, try its pointer form too.
+	t := v.Type()
+	if t.Kind() != reflect.Ptr && reflect.PointerTo(t).Implements(schemaTablerType) {
+		ptr := reflect.New(t)
+		ptr.Elem().Set(v)
+		return ptr.Interface().(SchemaTabler).SchemaName()
+	}
+
+	return ""
+}
+
 // resolveSchema determines the PostgreSQL schema for the current query.
 // Priority: context override > model interface > config map > default schema.
 func resolveSchema(db *gorm.DB, config *Config) string {
@@ -23,15 +55,15 @@ func resolveSchema(db *gorm.DB, config *Config) string {
 
 	// 2. Model implements SchemaTabler
 	if model := db.Statement.Model; model != nil {
-		if st, ok := model.(SchemaTabler); ok {
-			return st.SchemaName()
+		if s := resolveSchemaFromTabler(model); s != "" {
+			return s
 		}
 	}
 
 	// 3. Dest implements SchemaTabler (for Find(&results) where Model is nil)
 	if dest := db.Statement.Dest; dest != nil {
-		if st, ok := dest.(SchemaTabler); ok {
-			return st.SchemaName()
+		if s := resolveSchemaFromTabler(dest); s != "" {
+			return s
 		}
 		// Handle pointer-to-slice: *[]Model or *[]*Model
 		if s := resolveSchemaFromSliceDest(dest); s != "" {
@@ -100,15 +132,8 @@ func resolveModelType(db *gorm.DB) reflect.Type {
 
 // resolveSchemaForModel resolves the schema for a standalone model value (used by AutoMigrate).
 func resolveSchemaForModel(model interface{}, config *Config) string {
-	if st, ok := model.(SchemaTabler); ok {
-		return st.SchemaName()
-	}
-	// Check pointer to model
-	v := reflect.ValueOf(model)
-	if v.Kind() == reflect.Ptr {
-		if st, ok := v.Interface().(SchemaTabler); ok {
-			return st.SchemaName()
-		}
+	if s := resolveSchemaFromTabler(model); s != "" {
+		return s
 	}
 	// Check config map
 	if config.SchemaMap != nil {
